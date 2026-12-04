@@ -54,8 +54,8 @@ targets:
       path: PlanetPort/Info.plist
       properties:
         CFBundleDisplayName: Planet Port
-        CFBundleShortVersionString: "1.5.0"
-        CFBundleVersion: "10"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "11"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSAppTransportSecurity:
@@ -105,8 +105,8 @@ targets:
       path: PlanetPortTunnel/Info.plist
       properties:
         CFBundleDisplayName: PlanetPortTunnel
-        CFBundleShortVersionString: "1.5.0"
-        CFBundleVersion: "10"
+        CFBundleShortVersionString: "0.5.0"
+        CFBundleVersion: "11"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider

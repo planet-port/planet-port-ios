@@ -5,7 +5,8 @@
 header = """
 # 更新日志
 
-所有显著变更均记录于此。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。\n
+所有显著变更均记录于此。版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
+自 v0.5.0 起版本序列由 1.x 调整为 0.x（v0.5.0 对应此前 v1.5.0），1.x 历史见下方旧段落。\n
 """
 body = """
 {% if version %}\
