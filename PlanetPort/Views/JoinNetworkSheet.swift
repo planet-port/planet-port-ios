@@ -86,7 +86,7 @@ struct JoinNetworkSheet: View {
                                  networkName: newId,
                                  // 仅保存不自动连接，由用户手动打开开关。
                                  lastActivated: false,
-                                 routeViaZeroTier: routeViaZeroTier,
+                                 allowDefault: routeViaZeroTier,
                                  dnsMode: dns.mode,
                                  customDns: dns.mode == .custom ? dns.customServers : [])
         var networks = app.networks

@@ -85,12 +85,26 @@ struct PlanetProfile: Codable, Identifiable, Equatable {
     }
 }
 
+/// 一条被用户停用的托管路由。匹配键 (target, via) 全等，与官方
+/// {target, via} 路由对象同构；target 为规范化 CIDR 串
+/// （NetworkFilter.normalizeTarget 产出），via 为网关地址、直连为 nil。
+struct DisabledRoute: Codable, Equatable, Hashable {
+    var target: String
+    var via: String?
+}
+
 struct NetworkEntry: Codable, Identifiable, Equatable {
     var id: String { networkId }
     var networkId: String      // 16 位 hex
     var networkName: String
     var lastActivated: Bool
-    var routeViaZeroTier: Bool
+    /// 官方四设置之 allowManaged：off → 地址与路由全不进数据面（网络仍 join）
+    var allowManaged: Bool = true
+    /// 官方四设置之 allowGlobal：off → 剔除公网 IP 空间的地址与路由
+    var allowGlobal: Bool = false
+    /// 官方四设置之 allowDefault（旧名 routeViaZeroTier，语义未变：
+    /// off 仅默认路由不生效，其余托管路由照常）
+    var allowDefault: Bool = false
     var dnsMode: DNSMode
     var customDns: [String]
     /// nil 仅用于兼容升级前的数据，首次读取时会迁移到当时选中的 Planet。
@@ -99,6 +113,66 @@ struct NetworkEntry: Codable, Identifiable, Equatable {
     /// 冲突自动断开时记录，卡片显示对应原因；再次手动开启时清除
     /// （timeout 仅旧版本遗留，新版本连接超时改为无感重试不再记录）。
     var lastConflict: String? = nil
+    /// 按条停用的托管路由清单（UI 全量替换；匹配键 target+via 全等）。
+    /// 断网/重启保留，删除网络随本结构整体清除
+    var routesDisabled: [DisabledRoute] = []
+
+    /// 旧字段 routeViaZeroTier 无损迁移为 allowDefault（语义等价，官方命名）
+    private enum CodingKeys: String, CodingKey {
+        case networkId, networkName, lastActivated
+        case allowManaged, allowGlobal, allowDefault, routesDisabled
+        case dnsMode, customDns, planetId, lastConflict
+        case legacyRouteVia = "routeViaZeroTier"
+    }
+
+    init(networkId: String, networkName: String, lastActivated: Bool,
+         allowManaged: Bool = true, allowGlobal: Bool = false, allowDefault: Bool = false,
+         dnsMode: DNSMode, customDns: [String],
+         planetId: String? = nil, lastConflict: String? = nil,
+         routesDisabled: [DisabledRoute] = []) {
+        self.networkId = networkId
+        self.networkName = networkName
+        self.lastActivated = lastActivated
+        self.allowManaged = allowManaged
+        self.allowGlobal = allowGlobal
+        self.allowDefault = allowDefault
+        self.dnsMode = dnsMode
+        self.customDns = customDns
+        self.planetId = planetId
+        self.lastConflict = lastConflict
+        self.routesDisabled = routesDisabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        networkId = try c.decode(String.self, forKey: .networkId)
+        networkName = try c.decode(String.self, forKey: .networkName)
+        lastActivated = try c.decode(Bool.self, forKey: .lastActivated)
+        allowManaged = try c.decodeIfPresent(Bool.self, forKey: .allowManaged) ?? true
+        allowGlobal = try c.decodeIfPresent(Bool.self, forKey: .allowGlobal) ?? false
+        allowDefault = try c.decodeIfPresent(Bool.self, forKey: .allowDefault)
+            ?? c.decodeIfPresent(Bool.self, forKey: .legacyRouteVia) ?? false
+        dnsMode = try c.decodeIfPresent(DNSMode.self, forKey: .dnsMode) ?? .none
+        customDns = try c.decodeIfPresent([String].self, forKey: .customDns) ?? []
+        planetId = try c.decodeIfPresent(String.self, forKey: .planetId)
+        lastConflict = try c.decodeIfPresent(String.self, forKey: .lastConflict)
+        routesDisabled = try c.decodeIfPresent([DisabledRoute].self, forKey: .routesDisabled) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(networkId, forKey: .networkId)
+        try c.encode(networkName, forKey: .networkName)
+        try c.encode(lastActivated, forKey: .lastActivated)
+        try c.encode(allowManaged, forKey: .allowManaged)
+        try c.encode(allowGlobal, forKey: .allowGlobal)
+        try c.encode(allowDefault, forKey: .allowDefault)
+        try c.encode(dnsMode, forKey: .dnsMode)
+        try c.encode(customDns, forKey: .customDns)
+        try c.encodeIfPresent(planetId, forKey: .planetId)
+        try c.encodeIfPresent(lastConflict, forKey: .lastConflict)
+        try c.encode(routesDisabled, forKey: .routesDisabled)
+    }
 }
 
 struct MoonEntry: Codable, Identifiable, Equatable {
