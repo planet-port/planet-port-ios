@@ -108,6 +108,8 @@ final class NetworkFilterTests: XCTestCase {
 
     func testIsDefaultVariants() {
         XCTAssertTrue(NetworkFilter.isDefault("0.0.0.0/0"))
+        XCTAssertTrue(NetworkFilter.isDefault("0.0.0.0/0 via 10.0.0.1"))
+        XCTAssertTrue(NetworkFilter.isDefault("::/0"))
         XCTAssertTrue(NetworkFilter.isDefault("::/0 via fd00::1"))
         XCTAssertFalse(NetworkFilter.isDefault("0.0.0.0/1"))
     }

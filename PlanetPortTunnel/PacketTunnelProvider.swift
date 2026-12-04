@@ -480,7 +480,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
 
-        // 多网络下默认路由一律不生效（控制面已联动关闭 allowDefault，数据面兜底再拦一次）
+        // 默认路由唯一性必须在聚合层兜底：per-entry 的 NetworkFilter.effective 只看
+        // 本网络 allowDefault，看不见其余网络数——多网络（valid.count > 1）时控制器
+        // 下发的 0.0.0.0/0、::/0 会在下面 per-item 展开漏进数据面，故非单网络接管
+        // 一律在循环前遮蔽默认路由，判定仍走 NetworkFilter.isDefault（单口径）
         let allowDefault = valid.count == 1 && valid[0].entry.allowDefault
         let allV4 = valid.flatMap { $0.v4 }
         let allV6 = valid.flatMap { $0.v6 }
@@ -516,10 +519,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             for address in item.v6 {
                 appendV6([RoutePlanner.route6(RoutePlanner.networkCIDR6(address))])
             }
-            for r in item.effective.routes where r.contains(".") {
+            let routes = allowDefault ? item.effective.routes
+                                      : item.effective.routes.filter { !NetworkFilter.isDefault($0) }
+            for r in routes where r.contains(".") {
                 appendV4(RoutePlanner.expandV4(r, subtracting: v4Holes))
             }
-            for r in item.effective.routes where r.contains(":") {
+            for r in routes where r.contains(":") {
                 appendV6(RoutePlanner.expandV6(r, subtracting: v6Holes))
             }
         }
