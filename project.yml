@@ -117,6 +117,7 @@ targets:
     sources:
       - path: Tests
       - path: Modules/QRTransfer/Sources
+      - path: Shared
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

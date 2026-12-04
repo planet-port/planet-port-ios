@@ -36,7 +36,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// 重启窗口期旧会话仍在写状态，若实时读全局标记会把旧行星的状态写进
     /// 新行星的作用域。写入一律用本值。
     private var sessionPlanetId = ""
-    /// 已应用的用户侧网络配置（nwid → (routeViaZeroTier, dnsMode, customDns)），变更时热重配隧道
+    /// 已应用的用户侧网络配置（nwid → (allowDefault, dnsMode, customDns)），变更时热重配隧道
     private var appliedEntries: [UInt64: (Bool, DNSMode, [String])] = [:]
     /// op==2 的最近网络配置快照（nwid → cfg），聚合设置的输入
     private var networkConfigs: [UInt64: ZTNetworkConfigData] = [:]
@@ -467,7 +467,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
 
         // 多网络下默认路由一律不生效（控制面已联动关闭 routeVia，数据面兜底再拦一次）
-        let routeVia = valid.count == 1 && valid[0].entry.routeViaZeroTier
+        let routeVia = valid.count == 1 && valid[0].entry.allowDefault
         let allV4 = valid.flatMap { $0.v4 }
         let allV6 = valid.flatMap { $0.v6 }
         // 物理 on-link 子网从隧道路由中挖除：ZT managed routes 会覆盖本机物理局域网，
@@ -675,7 +675,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         // 用户侧配置（默认路由/DNS）变更 → 热重配隧道
         for nwid in joinedNetworks {
             let entry = networks.first { UInt64($0.networkId, radix: 16) == nwid }
-            let routeVia = entry?.routeViaZeroTier ?? false
+            let routeVia = entry?.allowDefault ?? false
             let dnsMode = entry?.dnsMode ?? DNSMode.none
             let customDns = entry?.customDns ?? []
             if appliedEntries[nwid]?.0 != routeVia

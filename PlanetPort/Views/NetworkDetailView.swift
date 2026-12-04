@@ -93,7 +93,7 @@ struct NetworkDetailView: View {
             }
             Section {
                 Toggle("network.routeVia", isOn: Binding(
-                    get: { currentEntry.routeViaZeroTier },
+                    get: { currentEntry.allowDefault },
                     set: updateRouteViaZeroTier))
                     .disabled(routeViaLocked)
             } footer: {
@@ -231,7 +231,7 @@ struct NetworkDetailView: View {
         let planetId = entry.planetId ?? app.selectedPlanetId
         var networks = AppConfigStore.readNetworks(planetId: planetId)
         guard let idx = networks.firstIndex(where: { $0.networkId == entry.networkId }) else { return }
-        networks[idx].routeViaZeroTier = on
+        networks[idx].allowDefault = on
         AppConfigStore.writeNetworks(networks, planetId: planetId)
         app.reloadConfig()
     }

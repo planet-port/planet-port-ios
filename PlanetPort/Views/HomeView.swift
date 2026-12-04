@@ -651,8 +651,8 @@ struct HomeView: View {
         // 多网络联动：启用数 > 1 时默认路由不可用，全部自动关闭并一次性提示
         var routeViaTurnedOff = false
         if networks.filter { $0.lastActivated }.count > 1 {
-            for i in networks.indices where networks[i].routeViaZeroTier {
-                networks[i].routeViaZeroTier = false
+            for i in networks.indices where networks[i].allowDefault {
+                networks[i].allowDefault = false
                 routeViaTurnedOff = true
             }
         }
