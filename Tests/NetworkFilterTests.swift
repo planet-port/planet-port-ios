@@ -1,5 +1,4 @@
 import XCTest
-@testable import PlanetPort
 
 /// NetworkFilter 四级过滤：managed → global → default → 逐条停用
 final class NetworkFilterTests: XCTestCase {

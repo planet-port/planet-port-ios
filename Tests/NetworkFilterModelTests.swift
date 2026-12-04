@@ -1,5 +1,4 @@
 import XCTest
-@testable import PlanetPort
 
 /// NetworkEntry 四设置字段与旧数据迁移（routeViaZeroTier → allowDefault）
 final class NetworkFilterModelTests: XCTestCase {
