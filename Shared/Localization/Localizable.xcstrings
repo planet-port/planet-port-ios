@@ -4407,7 +4407,6 @@
       }
     },
     "join.allowDefault" : {
-      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5180,7 +5179,7 @@
         }
       }
     },
-        "network.allowManaged" : {
+    "network.allowManaged" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5246,8 +5245,7 @@
         }
       }
     },
-"network.allowDefault" : {
-      "extractionState" : "stale",
+    "network.allowDefault" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5313,7 +5311,7 @@
         }
       }
     },
-        "network.managedRoutes.footer" : {
+    "network.managedRoutes.footer" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {

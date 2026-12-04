@@ -238,11 +238,6 @@ enum RoutePlanner {
                            networkPrefixLength: prefixLen(dest) as NSNumber)
     }
 
-    static func isDefaultRoute(_ route: String) -> Bool {
-        let destination = route.split(separator: " ").first.map(String.init) ?? route
-        return destination == "0.0.0.0/0" || destination == "::/0"
-    }
-
     /// "fd00::/24" → 24
     static func prefixLen(_ cidr: String) -> UInt {
         let parts = cidr.split(separator: "/")
