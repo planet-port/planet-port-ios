@@ -6,7 +6,7 @@ struct JoinNetworkSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var networkId = ""
-    @State private var routeViaZeroTier = false
+    @State private var allowDefault = false
     @State private var dns = DNSConfig()
     @State private var showScanner = false
     @State private var duplicateAlert = false
@@ -41,9 +41,9 @@ struct JoinNetworkSheet: View {
                     }
                 }
                 Section {
-                    Toggle("join.routeVia", isOn: $routeViaZeroTier)
+                    Toggle("join.allowDefault", isOn: $allowDefault)
                 } footer: {
-                    Text("join.routeViaFooter")
+                    Text("join.allowDefaultFooter")
                 }
                 Section("DNS") {
                     DNSConfigSection(config: $dns)
@@ -86,7 +86,7 @@ struct JoinNetworkSheet: View {
                                  networkName: newId,
                                  // 仅保存不自动连接，由用户手动打开开关。
                                  lastActivated: false,
-                                 allowDefault: routeViaZeroTier,
+                                 allowDefault: allowDefault,
                                  dnsMode: dns.mode,
                                  customDns: dns.mode == .custom ? dns.customServers : [])
         var networks = app.networks

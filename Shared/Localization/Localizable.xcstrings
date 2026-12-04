@@ -4406,7 +4406,7 @@
         }
       }
     },
-    "join.routeVia" : {
+    "join.allowDefault" : {
       "extractionState" : "stale",
       "localizations" : {
         "en" : {
@@ -4429,7 +4429,7 @@
         }
       }
     },
-    "join.routeViaFooter" : {
+    "join.allowDefaultFooter" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5180,7 +5180,73 @@
         }
       }
     },
-    "network.routeVia" : {
+        "network.allowManaged" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage network config"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接管网络配置"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接管網路設定"
+          }
+        }
+      }
+    },
+    "network.allowManaged.offFooter" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, this network's addresses and routes are not applied; it stays joined."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭后本网络的地址与路由均不生效，仅保持加入状态"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉後本網路的位址與路由均不生效，僅保持加入狀態"
+          }
+        }
+      }
+    },
+    "network.allowGlobal" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow global IPs and routes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许公网段地址与路由"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許公網段位址與路由"
+          }
+        }
+      }
+    },
+"network.allowDefault" : {
       "extractionState" : "stale",
       "localizations" : {
         "en" : {
@@ -5203,7 +5269,7 @@
         }
       }
     },
-    "network.routeVia.footer" : {
+    "network.allowDefault.footer" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5225,7 +5291,7 @@
         }
       }
     },
-    "network.routeVia.lockedFooter" : {
+    "network.allowDefault.lockedFooter" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -5247,7 +5313,29 @@
         }
       }
     },
-    "network.status.accessDenied" : {
+        "network.managedRoutes.footer" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn off to disable a route for this session. The network's own subnet cannot be disabled."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭开关可临时停用对应路由，连接期间持续生效；网络自身网段不可停用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉開關可臨時停用對應路由，連線期間持續生效；網路自身網段不可停用"
+          }
+        }
+      }
+    },
+"network.status.accessDenied" : {
       "extractionState" : "stale",
       "localizations" : {
         "en" : {
