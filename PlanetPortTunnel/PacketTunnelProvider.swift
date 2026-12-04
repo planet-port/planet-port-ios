@@ -445,7 +445,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         diagLog("apply items=\(items.map { String(format: "%016llx", $0.nwid) }) conflicts=\(conflicts.count) valid=\(valid.count)")
         if valid.isEmpty {
             // 全部网络失效（控制器吊销/无地址）：撤下数据面——留存旧设置会让系统
-            // 路由继续指向隧道成黑洞（routeVia 场景下全设备断网）。NE 无 fd 可关，
+            // 路由继续指向隧道成黑洞（默认路由场景下全设备断网）。NE 无 fd 可关，
             // 等价动作是换上良性占位设置：地址取保留网段 198.18.0.1/32，路由仅其
             // 自身 /32，撤除 DNS（includedRoutes 传空会被系统按全量默认路由处理，
             // 黑洞更糟）。隧道保持存活，网络恢复后由正常 apply 路径重套。

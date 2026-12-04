@@ -649,16 +649,16 @@ struct HomeView: View {
         // 重新手动开启视为用户已知冲突，清除上次的冲突断开记录
         networks[index].lastConflict = nil
         // 多网络联动：启用数 > 1 时默认路由不可用，全部自动关闭并一次性提示
-        var routeViaTurnedOff = false
+        var allowDefaultTurnedOff = false
         if networks.filter { $0.lastActivated }.count > 1 {
             for i in networks.indices where networks[i].allowDefault {
                 networks[i].allowDefault = false
-                routeViaTurnedOff = true
+                allowDefaultTurnedOff = true
             }
         }
         AppConfigStore.writeNetworks(networks, planetId: planetId)
         app.reloadConfig()
-        if routeViaTurnedOff {
+        if allowDefaultTurnedOff {
             errorTitle = loc("home.error.multiNetworkTitle")
             errorAlert = loc("home.error.multiNetworkMessage")
         }

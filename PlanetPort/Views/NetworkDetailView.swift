@@ -42,22 +42,23 @@ struct NetworkDetailView: View {
             Section("network.assignedAddrs") {
                 if let addrs = snapshot?.assignedAddrs, !addrs.isEmpty {
                     ForEach(Array(addrs.enumerated()), id: \.element) { index, addr in
-                        HStack {
-                            Text(loc("network.addrLabel \(index + 1)"))
-                            Spacer()
-                            CopyableValue(text: addr)
-                        }
+                        addrRow(index: index, addr: addr)
                     }
                 } else { row(loc("network.addr"), "—") }
             }
-            Section("network.managedRoutes") {
+            Section {
                 if let routes = snapshot?.routes, !routes.isEmpty {
                     // id 用 offset：路由字符串可能重复，且展开状态按下标追踪
                     ForEach(Array(routes.enumerated()), id: \.offset) { index, route in
                         RouteRow(
                             index: index,
                             route: route,
-                            viaExpanded: viaExpandedRoutes.contains(index)
+                            viaExpanded: viaExpandedRoutes.contains(index),
+                            switchVisible: !NetworkFilter.isOwnSubnet(
+                                route, addresses: snapshot?.assignedAddrs ?? []),
+                            isOn: !NetworkFilter.isDisabled(
+                                route, in: currentEntry.routesDisabled),
+                            toggleSwitch: { updateRouteDisabled(route, on: $0) }
                         ) {
                             if viaExpandedRoutes.contains(index) {
                                 viaExpandedRoutes.remove(index)
@@ -67,6 +68,10 @@ struct NetworkDetailView: View {
                         }
                     }
                 } else { row(loc("network.route"), "—") }
+            } header: {
+                Text("network.managedRoutes")
+            } footer: {
+                Text("network.managedRoutes.footer")
             }
             Section {
                 DNSConfigSection(config: $dns)
@@ -92,15 +97,24 @@ struct NetworkDetailView: View {
                 Text("network.dnsFooter")
             }
             Section {
-                Toggle("network.routeVia", isOn: Binding(
-                    get: { currentEntry.allowDefault },
-                    set: updateRouteViaZeroTier))
-                    .disabled(routeViaLocked)
+                Toggle("network.allowManaged",
+                       isOn: Binding(get: { currentEntry.allowManaged },
+                                     set: { newValue in updateUserSetting { $0.allowManaged = newValue } }))
+                Toggle("network.allowGlobal",
+                       isOn: Binding(get: { currentEntry.allowGlobal },
+                                     set: { newValue in updateUserSetting { $0.allowGlobal = newValue } }))
+                    .disabled(!currentEntry.allowManaged)
+                Toggle("network.allowDefault",
+                       isOn: Binding(get: { currentEntry.allowDefault },
+                                     set: { newValue in updateUserSetting { $0.allowDefault = newValue } }))
+                    .disabled(!currentEntry.allowManaged || allowDefaultLocked)
             } footer: {
-                if routeViaLocked {
-                    Text("network.routeVia.lockedFooter")
+                if !currentEntry.allowManaged {
+                    Text("network.allowManaged.offFooter")
+                } else if allowDefaultLocked {
+                    Text("network.allowDefault.lockedFooter")
                 } else {
-                    Text("network.routeVia.footer")
+                    Text("network.allowDefault.footer")
                 }
             }
             Section {
@@ -168,6 +182,15 @@ struct NetworkDetailView: View {
         }
     }
 
+    /// 地址行（拆出子表达式：List 大 body 下内联会触发类型检查超时）
+    private func addrRow(index: Int, addr: String) -> some View {
+        HStack {
+            Text(loc("network.addrLabel \(index + 1)"))
+            Spacer()
+            CopyableValue(text: addr)
+        }
+    }
+
     /// MAC 常用格式 aa:bb:cc:dd:ee:ff(隧道进程传 12 位无分隔 hex,UI 层格式化)。
     private var macText: String {
         guard let raw = snapshot?.mac else { return "—" }
@@ -189,7 +212,7 @@ struct NetworkDetailView: View {
 
     /// 多网络同时连接时默认路由的唯一性无解，锁定开关（控制面与数据面双侧拦截）。
     /// 判断锚定本网络所属行星：只有隧道行星下才存在"同时连接"的其他网络。
-    private var routeViaLocked: Bool {
+    private var allowDefaultLocked: Bool {
         guard entry.planetId == app.activePlanetId else { return false }
         let list = entry.planetId.flatMap { app.planetNetworks[$0] } ?? []
         return list.contains { $0.networkId != entry.networkId && $0.lastActivated }
@@ -227,13 +250,25 @@ struct NetworkDetailView: View {
     }
 
     /// 写库 + 通知隧道重配。写回网络归属的行星。
-    private func updateRouteViaZeroTier(_ on: Bool) {
+    private func updateUserSetting(_ mutate: (inout NetworkEntry) -> Void) {
         let planetId = entry.planetId ?? app.selectedPlanetId
         var networks = AppConfigStore.readNetworks(planetId: planetId)
         guard let idx = networks.firstIndex(where: { $0.networkId == entry.networkId }) else { return }
-        networks[idx].allowDefault = on
+        mutate(&networks[idx])
         AppConfigStore.writeNetworks(networks, planetId: planetId)
         app.reloadConfig()
+    }
+
+    /// 逐条停用：乐观翻转 + 全量替换停用清单（daemon 侧即时重放）
+    private func updateRouteDisabled(_ route: String, on: Bool) {
+        updateUserSetting { e in
+            let key = NetworkFilter.disabledKey(route)
+            if on {
+                e.routesDisabled.removeAll { $0 == key }
+            } else if !e.routesDisabled.contains(key) {
+                e.routesDisabled.append(key)
+            }
+        }
     }
 
     private func deleteNetwork() {
@@ -260,11 +295,16 @@ struct NetworkDetailView: View {
 
 /// 路由行：路由串较长（`目标 via 网关`），默认只显示目标网段，
 /// 点击值区域切换为 via 网关；直连路由（无 via）不可切换、不显示图标。
+/// 右侧逐条启停开关（本网络自身网段不渲染——停用等于切断本段），
+/// 停用行 target 置灰。
 private struct RouteRow: View {
     let index: Int
     let route: String
     let viaExpanded: Bool
-    let toggle: () -> Void
+    let switchVisible: Bool
+    let isOn: Bool
+    let toggleSwitch: (Bool) -> Void
+    let toggleVia: () -> Void
 
     /// "192.168.8.0/24 via 152.124.13.2" → "192.168.8.0/24"
     private var target: String {
@@ -286,20 +326,25 @@ private struct RouteRow: View {
                 // 与 CopyableValue 相同方案：contentShape + onTapGesture 承接点击。
                 HStack(spacing: 4) {
                     Text(viaExpanded ? "via \(via)" : target)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isOn ? .secondary : Color(uiColor: .quaternaryLabel))
                         .font(.system(.body, design: .monospaced))
                     Image(systemName: "arrow.left.arrow.right")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
-                .onTapGesture(perform: toggle)
+                .onTapGesture(perform: toggleVia)
                 .accessibilityLabel(Text("network.managedRoutes"))
                 .accessibilityValue(Text(route))
             } else {
                 Text(target)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isOn ? .secondary : Color(uiColor: .quaternaryLabel))
                     .font(.system(.body, design: .monospaced))
+            }
+            if switchVisible {
+                Toggle("", isOn: Binding(get: { isOn }, set: toggleSwitch))
+                    .labelsHidden()
+                    .fixedSize()
             }
         }
     }
