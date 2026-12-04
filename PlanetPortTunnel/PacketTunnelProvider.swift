@@ -36,8 +36,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// 重启窗口期旧会话仍在写状态，若实时读全局标记会把旧行星的状态写进
     /// 新行星的作用域。写入一律用本值。
     private var sessionPlanetId = ""
-    /// 已应用的用户侧网络配置（nwid → (allowDefault, dnsMode, customDns)），变更时热重配隧道
-    private var appliedEntries: [UInt64: (Bool, DNSMode, [String])] = [:]
+    /// 已应用的用户侧网络配置（nwid → 四设置+DNS），变更时热重配隧道
+    private var appliedEntries: [UInt64: AppliedUserConfig] = [:]
+    /// 用户侧配置快照：任一维度变更即重放该网络（热重配 diff 键）
+    private struct AppliedUserConfig: Equatable {
+        var allowManaged: Bool
+        var allowGlobal: Bool
+        var allowDefault: Bool
+        var dnsMode: DNSMode
+        var customDns: [String]
+        var routesDisabled: [DisabledRoute]
+    }
     /// op==2 的最近网络配置快照（nwid → cfg），聚合设置的输入
     private var networkConfigs: [UInt64: ZTNetworkConfigData] = [:]
     /// 聚合设置串行队列：快照读写、去抖、合并应用都在这里
@@ -399,16 +408,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let nwid: UInt64
             let entry: NetworkEntry
             let cfg: ZTNetworkConfigData
+            let effective: NetworkFilter.Effective
             let v4: [String]
             let v6: [String]
         }
-        // 没有可用地址的配置不进数据面（残缺设置同样会掐断物理路由）
+        // 没有可用地址的配置不进数据面（残缺设置同样会掐断物理路由）；
+        // allowManaged off 的网络经四级过滤后同样为空，自然走此出口
         let items: [Item] = entries.compactMap { entry in
             guard let nwid = UInt64(entry.networkId, radix: 16), let cfg = networkConfigs[nwid] else { return nil }
-            let v4 = (cfg.assignedAddrs as [String]).filter { $0.contains(".") }
-            let v6 = disableIPv6 ? [] : (cfg.assignedAddrs as [String]).filter { $0.contains(":") }
+            let effective = NetworkFilter.effective(entry: entry,
+                                                    addresses: cfg.assignedAddrs as [String],
+                                                    routes: cfg.routes as [String])
+            let v4 = effective.addresses.filter { $0.contains(".") }
+            let v6 = disableIPv6 ? [] : effective.addresses.filter { $0.contains(":") }
             guard !v4.isEmpty || !v6.isEmpty else { return nil }
-            return Item(nwid: nwid, entry: entry, cfg: cfg, v4: v4, v6: v6)
+            return Item(nwid: nwid, entry: entry, cfg: cfg, effective: effective, v4: v4, v6: v6)
         }
 
         // 冲突检测（后进入者让路）→ 状态透出（作用域键 + 原始码，App 层生成文案）
@@ -422,7 +436,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         for item in items {
             converter?.updateNetworkInfo(nwid: item.nwid, enabled: conflicts[item.nwid] == nil,
                                          mac: item.cfg.mac, ipv4: item.v4, ipv6: item.v6,
-                                         routes: (item.cfg.routes as [String]))
+                                         routes: item.effective.routes)
         }
         // 收敛：清理本次快照之外的网络上下文——读文件与 leave 并发时，
         // 在途应用可能把已离开网络的上下文加回（幽灵路由），以本次快照收敛。
@@ -466,8 +480,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
 
-        // 多网络下默认路由一律不生效（控制面已联动关闭 routeVia，数据面兜底再拦一次）
-        let routeVia = valid.count == 1 && valid[0].entry.allowDefault
+        // 多网络下默认路由一律不生效（控制面已联动关闭 allowDefault，数据面兜底再拦一次）
+        let allowDefault = valid.count == 1 && valid[0].entry.allowDefault
         let allV4 = valid.flatMap { $0.v4 }
         let allV6 = valid.flatMap { $0.v6 }
         // 物理 on-link 子网从隧道路由中挖除：ZT managed routes 会覆盖本机物理局域网，
@@ -490,7 +504,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 v6Routes.append(r)
             }
         }
-        if routeVia {
+        if allowDefault {
             appendV4(RoutePlanner.expandV4("0.0.0.0/0", subtracting: v4Holes))
             appendV6(RoutePlanner.expandV6("::/0", subtracting: v6Holes))
         }
@@ -502,12 +516,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             for address in item.v6 {
                 appendV6([RoutePlanner.route6(RoutePlanner.networkCIDR6(address))])
             }
-            for r in (item.cfg.routes as [String]) where r.contains(".")
-                && (routeVia || !RoutePlanner.isDefaultRoute(r)) {
+            for r in item.effective.routes where r.contains(".") {
                 appendV4(RoutePlanner.expandV4(r, subtracting: v4Holes))
             }
-            for r in (item.cfg.routes as [String]) where r.contains(":")
-                && (routeVia || !RoutePlanner.isDefaultRoute(r)) {
+            for r in item.effective.routes where r.contains(":") {
                 appendV6(RoutePlanner.expandV6(r, subtracting: v6Holes))
             }
         }
@@ -672,16 +684,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             bridge.orbit(moon.worldId, seed: moon.seed)
             orbitedMoons.insert(moon.worldId)
         }
-        // 用户侧配置（默认路由/DNS）变更 → 热重配隧道
+        // 用户侧配置（四设置/DNS）变更 → 热重配隧道
         for nwid in joinedNetworks {
             let entry = networks.first { UInt64($0.networkId, radix: 16) == nwid }
-            let routeVia = entry?.allowDefault ?? false
-            let dnsMode = entry?.dnsMode ?? DNSMode.none
-            let customDns = entry?.customDns ?? []
-            if appliedEntries[nwid]?.0 != routeVia
-                || appliedEntries[nwid]?.1 != dnsMode
-                || appliedEntries[nwid]?.2 != customDns {
-                appliedEntries[nwid] = (routeVia, dnsMode, customDns)
+            let user = AppliedUserConfig(
+                allowManaged: entry?.allowManaged ?? true,
+                allowGlobal: entry?.allowGlobal ?? false,
+                allowDefault: entry?.allowDefault ?? false,
+                dnsMode: entry?.dnsMode ?? DNSMode.none,
+                customDns: entry?.customDns ?? [],
+                routesDisabled: entry?.routesDisabled ?? [])
+            if appliedEntries[nwid] != user {
+                appliedEntries[nwid] = user
                 if let cfg = bridge.networkConfig(nwid) {
                     handleNetworkConfig(nwid: nwid, op: 2, cfg: cfg)
                 }
