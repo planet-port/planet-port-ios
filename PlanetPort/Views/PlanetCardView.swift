@@ -24,25 +24,43 @@ struct PlanetCardView: View {
 
     // MARK: - 子视图
 
-    /// 72pt 实色图标 + 右上角骑缝状态角标 + 右下角灰色齿轮（暗示整卡可点进设置）。
+    /// 72pt 实色图标 + 右上角骑缝状态角标 + 右下角齿轮（暗示整卡可点进设置）。
     private var iconWithBadge: some View {
-        Image(PlanetIcon.assetName(for: planet))
+        let tint = PlanetIcon.tint(for: planet)
+        return Image(PlanetIcon.assetName(for: planet))
             .resizable()
             .scaledToFit()
             .frame(width: 38, height: 38)
             .frame(width: 72, height: 72)
-            .background(PlanetIcon.tint(for: planet),
+            .background(tint,
                         in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if isActive && app.hasActivatedPlanet { statusBadge }
             }
-            // 右下角灰色齿轮：贴角放置，圆角外扩会把它完全挤出图标外，向内收 4pt。
+            // 右下角齿轮：贴角放置，圆角外扩会把它完全挤出图标外，向内收 4pt。
             .overlay(alignment: .bottomTrailing) {
                 Image(systemName: "gearshape.fill")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color(uiColor: .systemGray))
-                    .offset(x: 1, y: 1)
+                    .font(.system(size: 17.5, weight: .medium))
+                    .foregroundStyle(badgeForeground(on: tint))
+                    .offset(x: 3, y: 3)
             }
+    }
+
+    /// 齿轮前景色按底色感知亮度自适应：浅底/深底分别用掺 5% 主色的黑与白，
+    /// 避免纯黑纯白过硬，主色变化经 theme 观察即时刷新。
+    private func badgeForeground(on background: Color) -> Color {
+        let hex = ThemeManager.hex(of: background)
+        let brightness = (0.299 * Double((hex >> 16) & 0xFF)
+                          + 0.587 * Double((hex >> 8) & 0xFF)
+                          + 0.114 * Double(hex & 0xFF)) / 255
+        let base = brightness > 0.6 ? 0.0 : 255.0
+        let accent = ThemeManager.hex(of: ThemeManager.shared.accent)
+        func mix(_ channel: UInt32) -> Double {
+            (0.95 * base + 0.05 * Double(channel)) / 255
+        }
+        return Color(red: mix((accent >> 16) & 0xFF),
+                     green: mix((accent >> 8) & 0xFF),
+                     blue: mix(accent & 0xFF))
     }
 
     private var moonCount: Int {
