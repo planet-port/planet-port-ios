@@ -74,7 +74,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var pathMonitor: Network.NWPathMonitor?
     private let restartQueue = DispatchQueue(label: "zt-restart")
     private var restartWork: DispatchWorkItem?
+    /// 排队中的重启是否无条件（restartQueue 访问）
+    private var restartWorkForced = false
     private var lastPathInfo: (satisfied: Bool, ifType: Network.NWInterface.InterfaceType?)?
+    /// UDP socket 绑定的出口 IPv4（s_addr；nil=绑定了 INADDR_ANY）。路径更新时与
+    /// 当前出口比对，不同即重启核心（同类型切换无接口类型变化可依据）
+    private var boundOutboundIP: UInt32? = nil
     /// UDP 收包线程代号：核心重启后旧线程自行退出，避免两个线程争抢新 socket
     private var udpGeneration = 0
 
@@ -143,6 +148,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         restartQueue.sync {
             self.restartWork?.cancel()
             self.restartWork = nil
+            self.restartWorkForced = false
             self.stopCore()
         }
         StatusStore.tunnelStatus = loc("tunnel.status.stopped")
@@ -159,6 +165,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// 都活着、App 显示在线，但流量进不了 utun。唤醒在锁屏期间每分钟都会来一次
     /// （后台暗唤醒），不能无条件重套——只在本隧道地址确实不在 utun 上时重申。
     override func wake() {
+        // 同类型换 IP 若未伴随路径回调则无从探测，借暗唤醒每分钟一次的 wake 兜底比对出口
+        restartQueue.async { [weak self] in
+            guard let self, self.running else { return }
+            self.scheduleRestart(checkOutbound: true)
+        }
         configQueue.async { [weak self] in
             guard let self, self.running, let ip = self.appliedV4 else { return }
             guard !RoutePlanner.hasIPv4Address(ip) else { return }
@@ -183,8 +194,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         addr.sin_port = UInt16(9994).bigEndian
         // 绑定出口源 IP（UDP connect 探测内核路由决策获得）：固定源地址不改变
         // 路由查找，sendto 仍走 unscoped 默认路由；IP_BOUND_IF 的 scoped 查找
-        // 在 extension 环境不可用。网络切换由 restartCore 重新探测当前出口。
-        if let ip = RoutePlanner.probeOutboundV4()?.ip {
+        // 在 extension 环境不可用。网络切换（类型变化或出口 IP 变化）由 restartCore 重新探测当前出口。
+        let outbound = RoutePlanner.probeOutboundV4()
+        if let ip = outbound?.ip {
             addr.sin_addr = ip
         } else {
             addr.sin_addr = in_addr(s_addr: INADDR_ANY)
@@ -195,6 +207,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             throw TunnelError.socketBindFailed(code)
         }
         udpSocket = fd
+        boundOutboundIP = outbound?.ip.s_addr
 
         // 2. 核心与帧转换层
         let b = ZTBridge()
@@ -749,6 +762,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// 接口类型变化（Wi-Fi↔蜂窝↔有线）或断网恢复时，防抖后重启核心。
     /// 核心缓存的直连路径基于旧网络的 NAT 映射，接口切换后全部失效且无法主动重置。
+    /// 同类型切换（Wi-Fi↔Wi-Fi、蜂窝重拨）路径始终 satisfied、类型不变，上面两条
+    /// 判定都碰不到；但 UDP socket 绑死旧出口 IP，sendto 会全部失败且核心无从得知，
+    /// 故路径可用时延迟比对出口 IP，与绑定值不同才重启（比对放在去抖之后，避开
+    /// 路径已报 satisfied 而路由表尚未切换的瞬间）。
     private func handlePathUpdate(_ path: Network.NWPath) {
         guard running else { return }
         let info: (Bool, Network.NWInterface.InterfaceType?) =
@@ -765,16 +782,39 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let regained = !last.satisfied && info.0
         let switched = last.satisfied && info.0
             && last.1 != nil && info.1 != nil && last.1 != info.1
-        guard regained || switched else { return }
+        if regained || switched {
+            scheduleRestart(checkOutbound: false)
+            NSLog("[ZT] network path changed (\(String(describing: last.1)) -> \(String(describing: info.1))), core restart scheduled")
+        } else if info.0 {
+            scheduleRestart(checkOutbound: true)
+        }
+    }
 
+    /// checkOutbound=false：无条件重启；true：仅当出口 IP 与 socket 绑定值不同时重启。
+    /// 排队是 last-wins，但已排队的无条件重启不能被后续的条件重启降级顶掉。
+    private func scheduleRestart(checkOutbound: Bool) {
+        if checkOutbound, restartWorkForced { return }
         restartWork?.cancel()
+        restartWorkForced = !checkOutbound
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.running else { return }
+            self.restartWorkForced = false
+            if checkOutbound {
+                // 绑定值 nil（INADDR_ANY）视为未 pin：一旦出现 v4 出口即重启 pin 上，
+                // 否则多 PDN 场景下源地址不固定
+                guard let current = RoutePlanner.probeOutboundV4()?.ip.s_addr else {
+                    if self.boundOutboundIP != nil {
+                        self.diagLog("v4 出口消失，跳过重启比对")
+                    }
+                    return
+                }
+                if let bound = self.boundOutboundIP, bound == current { return }
+                self.diagLog("出口 IP 变化，重启核心")
+            }
             self.restartCore()
         }
         restartWork = work
         restartQueue.asyncAfter(deadline: .now() + 1.5, execute: work)
-        NSLog("[ZT] network path changed (\(String(describing: last.1)) -> \(String(describing: info.1))), core restart scheduled")
     }
 
     // MARK: - UDP 收包与后台任务

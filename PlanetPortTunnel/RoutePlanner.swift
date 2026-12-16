@@ -48,8 +48,8 @@ enum RoutePlanner {
         return nil
     }
 
-    /// 任一接口（含 utun）是否持有该 IPv4 地址。隧道网络配置若被系统拆掉，
-    /// utun 上的地址随之消失——唤醒时据此判断是否需要重申，避免每次暗唤醒都重套。
+    /// utun 接口上是否持有该 IPv4 地址。隧道网络配置若被系统拆掉，utun 上的
+    /// 地址随之消失——唤醒时据此判断是否需要重申，避免每次暗唤醒都重套。
     /// 枚举失败按"未持有"处理，多套一次无害。
     static func hasIPv4Address(_ ip: String) -> Bool {
         let want = inet_addr(ip)
@@ -60,6 +60,8 @@ enum RoutePlanner {
         while let p = cursor {
             defer { cursor = p.pointee.ifa_next }
             guard let ifa = p.pointee.ifa_addr, ifa.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            // 只认 utun：隧道地址若恰与物理口地址相同，物理口会造成"仍在"的假象
+            guard String(cString: p.pointee.ifa_name).hasPrefix("utun") else { continue }
             let sa = ifa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
             if sa.sin_addr.s_addr == want { return true }
         }
