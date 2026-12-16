@@ -67,6 +67,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// 隧道当前是否持有真实路由设置。全部网络失效时撤路由（换良性占位设置）；
     /// false 时跳过重复撤除。恢复由正常 apply 路径重套。
     private var hasAppliedSettings = false
+    /// 已套用到隧道的首个 IPv4 地址（configQueue 读写）：wake 时探测它是否仍在 utun 上
+    private var appliedV4: String? = nil
     private var configObserver: DarwinNotifyObserver?
     /// 网络路径监听：接口切换（Wi-Fi↔蜂窝）或断网恢复时重启核心
     private var pathMonitor: Network.NWPathMonitor?
@@ -132,6 +134,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self?.networkConfigs = [:]
             self?.appliedSignature = nil
             self?.hasAppliedSettings = false
+            self?.appliedV4 = nil
             self?.applyFailureStatusText = nil
         }
         // 与 restartQueue 上在飞的 restartCore 串行化（sync 屏障）：等其 stop/start
@@ -150,6 +153,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         StatusStore.networkNames = [:]
         StatusStore.postChange()
         completionHandler()
+    }
+
+    /// 休眠期间系统可拆掉隧道的网络配置（地址/路由/DNS），拆掉后隧道进程与核心
+    /// 都活着、App 显示在线，但流量进不了 utun。唤醒在锁屏期间每分钟都会来一次
+    /// （后台暗唤醒），不能无条件重套——只在本隧道地址确实不在 utun 上时重申。
+    override func wake() {
+        configQueue.async { [weak self] in
+            guard let self, self.running, let ip = self.appliedV4 else { return }
+            guard !RoutePlanner.hasIPv4Address(ip) else { return }
+            self.appliedSignature = nil
+            self.scheduleSettingsApply()
+            self.diagLog("wake 隧道地址丢失，重申网络配置")
+        }
     }
 
     /// 核心 + UDP socket 启动（startTunnel 与网络切换重启共用）
@@ -215,8 +231,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
             }
             appliedEntries = [:]
-            // 配置快照随旧核心失效，等待新核心的 CONFIG_UPDATE 重建
-            configQueue.async { self.networkConfigs = [:] }
+            // 配置快照随旧核心失效，等待新核心的 CONFIG_UPDATE 重建。
+            // 已生效签名必须一并清掉：重启前后地址/路由/DNS 内容相同，幂等闸门
+            // 会跳过 setTunnelNetworkSettings——而系统在休眠/网络切换后已不再
+            // 持有隧道原有的网络配置（进 utun 的流量为 0，核心却 ONLINE），
+            // 只有重套才能重申，否则直到用户手动断开重连才恢复
+            configQueue.async {
+                self.networkConfigs = [:]
+                self.appliedSignature = nil
+            }
         }
 
         // 5. join 已配置网络 + orbit moons
@@ -466,6 +489,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         self.applyFailureStatusText = text
                     } else {
                         self.hasAppliedSettings = false
+                        self.appliedV4 = nil
                         self.diagLog("数据面已撤（隧道路由下线）")
                     }
                 }
@@ -625,6 +649,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             // 仅应用成功后记录签名——失败不记，下次 apply 保留完整重试
             self.appliedSignature = pendingSignature
             self.hasAppliedSettings = true
+            self.appliedV4 = allV4.first.map { RoutePlanner.ipOnly($0) }
             if let failed = self.applyFailureStatusText {
                 self.applyFailureStatusText = nil
                 if StatusStore.tunnelStatus == failed {
@@ -773,10 +798,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "zt-bg"))
         timer.schedule(deadline: .now() + .milliseconds(100))
         timer.setEventHandler { [weak self] in
-            guard let self, let bridge = self.bridge else { return }
-            let deadline = bridge.processBackgroundTasks()
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
-            let next = max(50, min(deadline - now, 100))
+            guard let self else { return }
+            // 一次性调度靠 handler 自我续期；restartCore 的 stopCore→startCore 之间
+            // bridge 短暂为 nil，此时若直接 return 不续期，timer 就此永久停摆：
+            // 核心不再跑后台任务（不算 ONLINE、不发 HELLO/配置请求），只能手动重连
+            let next: Int64
+            if let bridge = self.bridge {
+                let deadline = bridge.processBackgroundTasks()
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                next = max(50, min(deadline - now, 100))
+            } else {
+                next = 50
+            }
             timer.schedule(deadline: .now() + .milliseconds(Int(next)))
         }
         timer.resume()
