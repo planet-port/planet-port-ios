@@ -48,6 +48,24 @@ enum RoutePlanner {
         return nil
     }
 
+    /// 任一接口（含 utun）是否持有该 IPv4 地址。隧道网络配置若被系统拆掉，
+    /// utun 上的地址随之消失——唤醒时据此判断是否需要重申，避免每次暗唤醒都重套。
+    /// 枚举失败按"未持有"处理，多套一次无害。
+    static func hasIPv4Address(_ ip: String) -> Bool {
+        let want = inet_addr(ip)
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifap) == 0 else { return false }
+        defer { freeifaddrs(ifap) }
+        var cursor = ifap
+        while let p = cursor {
+            defer { cursor = p.pointee.ifa_next }
+            guard let ifa = p.pointee.ifa_addr, ifa.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            let sa = ifa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+            if sa.sin_addr.s_addr == want { return true }
+        }
+        return false
+    }
+
     /// 是否物理业务接口（Wi-Fi/有线 en*、蜂窝 pdp_ip*；排除 lo/utun/awdl/bridge 等虚拟接口）
     private static func isPhysicalInterface(_ name: String) -> Bool {
         name.hasPrefix("en") || name.hasPrefix("pdp_ip")
